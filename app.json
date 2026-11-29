@@ -24,6 +24,14 @@
       "description": "Loop replay continuously when MSTINT_MODE=replay.",
       "value": "true"
     },
+    "MSTINT_SYNC_REAL_CALENDAR": {
+      "description": "Overlay real upcoming F1/NASCAR schedules onto /api/hub while in showcase replay mode.",
+      "value": "true"
+    },
+    "MSTINT_AUTO_CALENDAR_SYNC": {
+      "description": "Auto-sync real F1/NASCAR schedules into Postgres/SQLite when MSTINT_MODE=engine.",
+      "value": "true"
+    },
     "MSTINT_CORS_ORIGINS": {
       "description": "Comma-separated allowed frontend origins (e.g. https://your-app.vercel.app).",
       "value": "*"

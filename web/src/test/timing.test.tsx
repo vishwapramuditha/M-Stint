@@ -12,7 +12,7 @@ import {
   formatTyreBadge,
   getSegmentColorClass,
 } from "@/lib/format";
-import { formatLocalSessionTime } from "@/lib/hub";
+import { formatLocalSessionTime, formatRelativeSessionWindow } from "@/lib/hub";
 import { SyncDelayBuffer } from "@/lib/sync-buffer";
 import {
   resolveDefaultSourceMode,
@@ -223,6 +223,13 @@ describe("Phase 5 & 6 timing formatters, delta, sync buffer, hub, and memoized U
     );
     expect(screen.getByText("Asia/Colombo")).toBeInTheDocument();
     expect(screen.getByText(/British Grand Prix/)).toBeInTheDocument();
+    expect(
+      formatRelativeSessionWindow(
+        "2026-12-06T13:00:00Z",
+        "2026-12-06T15:00:00Z",
+        Date.parse("2026-11-29T13:00:00Z"),
+      ),
+    ).toBe("Starts in 7d");
   });
 
   it("auto-selects Live WS when NEXT_PUBLIC_API_URL is configured or hosted same-origin", () => {

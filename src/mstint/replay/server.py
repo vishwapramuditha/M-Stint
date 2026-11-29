@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
-from collections.abc import AsyncIterator, Mapping, Sequence
+from collections.abc import AsyncIterator, Awaitable, Callable, Mapping, Sequence
 from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
@@ -417,6 +417,8 @@ def create_multi_replay_app(
     *,
     cors_origins: Sequence[str] = ("*",),
     admin_token: str | None = None,
+    real_calendar_fetcher: Callable[[], Awaitable[Sequence[Any]]] | None = None,
+    calendar_refresh_sec: float = 21_600.0,
 ) -> FastAPI:
     """Create a FastAPI Showcase Replay Server streaming multiple series and `/api/hub` live."""
     if not engines:
@@ -425,14 +427,36 @@ def create_multi_replay_app(
     hubs: dict[SeriesId, ReplayFeedHub] = {
         series_id: ReplayFeedHub(engine) for series_id, engine in engines.items()
     }
+    cached_real_sessions: list[Any] = []
+    calendar_task: asyncio.Task[None] | None = None
+
+    async def _refresh_calendar_loop() -> None:
+        assert real_calendar_fetcher is not None
+        while True:
+            with contextlib.suppress(Exception):
+                fetched = list(await real_calendar_fetcher())
+                if fetched:
+                    cached_real_sessions[:] = fetched
+            await asyncio.sleep(calendar_refresh_sec)
 
     @asynccontextmanager
     async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
+        nonlocal calendar_task
         for hub in hubs.values():
             await hub.start()
+        if real_calendar_fetcher is not None:
+            calendar_task = asyncio.create_task(
+                _refresh_calendar_loop(),
+                name="mstint-replay-calendar-sync",
+            )
         try:
             yield
         finally:
+            if calendar_task is not None:
+                calendar_task.cancel()
+                with contextlib.suppress(asyncio.CancelledError):
+                    await calendar_task
+                calendar_task = None
             for hub in hubs.values():
                 await hub.stop()
 
@@ -513,7 +537,20 @@ def create_multi_replay_app(
     async def global_hub() -> dict[str, Any]:
         now = datetime.now(UTC)
         live_snaps = _active_snapshots_from_hubs(hubs)
-        scheduled = _build_replay_schedule_entries(hubs, now=now)
+        fallback_entries = _build_replay_schedule_entries(hubs, now=now)
+        active_real = [
+            sess
+            for sess in cached_real_sessions
+            if sess.ends_at + timedelta(minutes=sess.post_window_minutes) >= now
+        ]
+        if active_real:
+            real_series = {sess.series_id.value for sess in active_real}
+            remaining_fallback = [
+                entry for entry in fallback_entries if entry["seriesId"] not in real_series
+            ]
+            scheduled: list[Any] = [*active_real, *remaining_fallback]
+        else:
+            scheduled = fallback_entries
         return build_hub_payload(
             live_snapshots=live_snaps,
             scheduled_sessions=scheduled,

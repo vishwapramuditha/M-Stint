@@ -11,6 +11,10 @@ from fastapi.middleware.cors import CORSMiddleware
 
 from mstint.adapters import ADAPTER_REGISTRY
 from mstint.engine.broadcaster import LiveStreamMode, LiveTimingBroadcaster
+from mstint.engine.calendar_sync import (
+    DEFAULT_F1_CALENDAR_URL,
+    CalendarSyncService,
+)
 from mstint.engine.scheduler import (
     AdapterFactory,
     ScheduledSession,
@@ -40,6 +44,10 @@ def create_engine_app(
     watchdog_stall_ms: int = 30_000,
     watchdog_interval_sec: float = 10.0,
     admin_token: str | None = None,
+    auto_sync_calendars: bool = False,
+    calendar_sync_interval_sec: float = 21_600.0,
+    f1_calendar_url: str = DEFAULT_F1_CALENDAR_URL,
+    nascar_calendar_url: str | None = None,
 ) -> FastAPI:
     """Create the Phase 4+ FastAPI + WebSocket real-time timing backend."""
     from mstint.ops.alerts import FeedWatchdog
@@ -61,17 +69,26 @@ def create_engine_app(
         if alert_notifier is not None
         else None
     )
+    calendar_sync = CalendarSyncService(
+        schedule_repo,
+        scheduler=scheduler,
+        f1_url=f1_calendar_url,
+        nascar_url=nascar_calendar_url,
+    )
 
     @asynccontextmanager
     async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
         if auto_start_scheduler:
             await scheduler.reconcile_once()
             scheduler.start_loop(interval_sec=scheduler_interval_sec)
+        if auto_sync_calendars:
+            calendar_sync.start_loop(interval_sec=calendar_sync_interval_sec)
         if watchdog is not None:
             watchdog.start_loop(interval_sec=watchdog_interval_sec)
         try:
             yield
         finally:
+            await calendar_sync.stop()
             if watchdog is not None:
                 await watchdog.stop()
             await scheduler.stop_all()
@@ -94,6 +111,7 @@ def create_engine_app(
     app.state.broadcaster = broadcaster
     app.state.scheduler = scheduler
     app.state.watchdog = watchdog
+    app.state.calendar_sync = calendar_sync
 
     @app.get("/health")
     async def health() -> dict[str, Any]:
@@ -200,6 +218,15 @@ def create_engine_app(
     async def reconcile_schedule(request: Request) -> dict[str, Any]:
         verify_admin_token(admin_token, request)
         result = await scheduler.reconcile_once()
+        return result.model_dump(mode="json", by_alias=True)
+
+    @app.post("/api/schedule/sync")
+    async def sync_real_schedule(
+        request: Request,
+        only_future: Annotated[bool, Query(alias="onlyFuture")] = True,
+    ) -> dict[str, Any]:
+        verify_admin_token(admin_token, request)
+        result = await calendar_sync.sync_once(only_future=only_future)
         return result.model_dump(mode="json", by_alias=True)
 
     @app.get("/api/engine/metrics")

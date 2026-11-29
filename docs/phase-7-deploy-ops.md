@@ -30,6 +30,8 @@ heroku config:set `
   MSTINT_MODE=replay `
   MSTINT_REPLAY_SPEED=1.5 `
   MSTINT_REPLAY_LOOP=true `
+  MSTINT_SYNC_REAL_CALENDAR=true `
+  MSTINT_AUTO_CALENDAR_SYNC=true `
   MSTINT_CORS_ORIGINS=* `
   MSTINT_ADMIN_TOKEN=<strong-random-secret> `
   MSTINT_THROTTLE_MS=300 `

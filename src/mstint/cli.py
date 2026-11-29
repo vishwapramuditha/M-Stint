@@ -11,7 +11,7 @@ import uvicorn
 from pydantic import ValidationError
 
 from mstint.adapters import create_adapter
-from mstint.engine import SQLiteScheduleRepository, create_engine_app
+from mstint.engine import SQLiteScheduleRepository, create_engine_app, sync_calendars
 from mstint.replay import (
     ReplayEngine,
     ReplayRecordKind,
@@ -260,18 +260,35 @@ def _cmd_engine_serve(
     port: int,
     throttle_ms: int,
     scheduler_interval_sec: float,
+    auto_sync_calendars: bool,
 ) -> int:
     repo = SQLiteScheduleRepository(db_path)
     app = create_engine_app(
         repository=repo,
         throttle_ms=throttle_ms,
         scheduler_interval_sec=scheduler_interval_sec,
+        auto_sync_calendars=auto_sync_calendars,
     )
     try:
         uvicorn.run(app, host=host, port=port)
     finally:
         repo.close()
     return 0
+
+
+def _cmd_schedule_sync(*, db_path: str, year: int | None, only_future: bool) -> int:
+    repo = SQLiteScheduleRepository(db_path)
+    try:
+        result = asyncio.run(sync_calendars(repo, year=year, only_future=only_future))
+    finally:
+        repo.close()
+    print(
+        f"Synced {result.synced_count} sessions "
+        f"(F1={result.f1_count}, NASCAR={result.nascar_count}) -> {db_path}"
+    )
+    for err in result.errors:
+        print(f"[WARN] {err}", file=sys.stderr)
+    return 1 if (result.errors and result.synced_count == 0) else 0
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -372,6 +389,25 @@ def build_parser() -> argparse.ArgumentParser:
         default=30.0,
         help="Auto-scheduler check interval in seconds",
     )
+    eng_serve_p.add_argument(
+        "--sync-calendars",
+        action="store_true",
+        help="Automatically sync real F1 and NASCAR schedules on startup and every 6h",
+    )
+
+    sched_p = subparsers.add_parser("schedule", help="Manage real-world race schedules")
+    sched_sub = sched_p.add_subparsers(dest="schedule_command", required=True)
+    sched_sync_p = sched_sub.add_parser(
+        "sync",
+        help="Fetch real F1 (Jolpica) and NASCAR schedules into the SQLite calendar",
+    )
+    sched_sync_p.add_argument("--db", default="data/mstint.db", help="SQLite calendar path")
+    sched_sync_p.add_argument("--year", type=int, default=None, help="Season year override")
+    sched_sync_p.add_argument(
+        "--all",
+        action="store_true",
+        help="Include past season sessions in addition to upcoming events",
+    )
 
     return parser
 
@@ -413,5 +449,12 @@ def main(argv: list[str] | None = None) -> int:
             port=args.port,
             throttle_ms=args.throttle_ms,
             scheduler_interval_sec=args.scheduler_interval_sec,
+            auto_sync_calendars=args.sync_calendars,
+        )
+    if args.command == "schedule" and args.schedule_command == "sync":
+        return _cmd_schedule_sync(
+            db_path=args.db,
+            year=args.year,
+            only_future=not args.all,
         )
     return 1

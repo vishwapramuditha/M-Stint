@@ -63,6 +63,8 @@ export function formatLocalSessionTime(
   }
   return new Intl.DateTimeFormat(undefined, {
     weekday: "short",
+    month: "short",
+    day: "numeric",
     hour: "2-digit",
     minute: "2-digit",
     timeZoneName: "short",
@@ -87,9 +89,14 @@ export function formatRelativeSessionWindow(
   if (diffMin < 60) {
     return `Starts in ${diffMin}m`;
   }
-  const hours = Math.floor(diffMin / 60);
+  const totalHours = Math.floor(diffMin / 60);
+  if (totalHours >= 24) {
+    const days = Math.floor(totalHours / 24);
+    const remHours = totalHours % 24;
+    return remHours === 0 ? `Starts in ${days}d` : `Starts in ${days}d ${remHours}h`;
+  }
   const mins = diffMin % 60;
-  return mins === 0 ? `Starts in ${hours}h` : `Starts in ${hours}h ${mins}m`;
+  return mins === 0 ? `Starts in ${totalHours}h` : `Starts in ${totalHours}h ${mins}m`;
 }
 
 export function buildDemoWeekendSchedule(nowMs: number = Date.now()): HubScheduledSession[] {

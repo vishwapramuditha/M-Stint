@@ -5,6 +5,7 @@ from __future__ import annotations
 import os
 from collections.abc import Mapping
 from pathlib import Path
+from typing import Any
 
 import redis.asyncio as redis_async
 from fastapi import FastAPI
@@ -18,6 +19,7 @@ from mstint.engine import (
     SQLiteScheduleRepository,
     TimingStateStore,
     create_engine_app,
+    fetch_real_schedules,
 )
 from mstint.ops import AlertChannelType, WebhookAlertNotifier
 from mstint.replay import (
@@ -128,10 +130,17 @@ def create_app(env: Mapping[str, str] | None = None) -> FastAPI:
 
         if use_multi and not explicit_file:
             engines = build_showcase_replay_engines(speed=speed, loop=loop, paused=paused)
+            sync_real_cal = _parse_bool(cfg.get("MSTINT_SYNC_REAL_CALENDAR"), default=False)
+
+            async def _load_real_calendar() -> list[Any]:
+                sessions, _, _, _ = await fetch_real_schedules()
+                return sessions
+
             app = create_multi_replay_app(
                 engines,
                 cors_origins=cors_origins,
                 admin_token=admin_token,
+                real_calendar_fetcher=_load_real_calendar if sync_real_cal else None,
             )
             mount_frontend_static(app, frontend_dir)
             return app
@@ -165,6 +174,7 @@ def create_app(env: Mapping[str, str] | None = None) -> FastAPI:
         alert_notifier=notifier,
         watchdog_stall_ms=stall_ms,
         admin_token=admin_token,
+        auto_sync_calendars=_parse_bool(cfg.get("MSTINT_AUTO_CALENDAR_SYNC"), default=True),
     )
     mount_frontend_static(app, frontend_dir)
     return app
